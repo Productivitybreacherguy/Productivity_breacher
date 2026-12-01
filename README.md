@@ -49,4 +49,7 @@ To let your parent have control over your app via "Productivity Breacher PARENT"
       · Relocate the file into the folder you just opened in "Finder".
    Then, open both the apps: main on the child's device, PARENT on the parent's device. Enjoy.
 
-P.S. v2.2 is out now, and if you're a windows user then I can't help with your installation problems. Truly sorry. If you're trying to connect to the parent app, do the same as for mac, except instead of library/application support/Productivity Breacher it's APPDATA/ProductivityBreacher. Updates are weekly on Sundays, 9 AM (California). Cya then!
+   # 5. Windows integration:
+   If you're a windows user, then I'm truly sorry. I have no genuine way of having a windows installation/socket experience to break it down. What I can indeed tell you is that if you're trying to connect with the parent app all you need to do is copy the same steps as before, except instead of library/application support/Productivity Breacher it's APPDATA/ProductivityBreacher. 
+
+P.S. v2.2 is out now! It has some good backstory to it too! V2.25 is next and... I took a very, very long break from y'all. So I'm getting you back with so much good things in the Christmas update you'll faint! Updates are weekly on Sundays, 9 AM (California). Cya then!
