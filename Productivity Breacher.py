@@ -13,29 +13,68 @@ import secrets
 import random
 import socket as socket
 import platform
+import urllib.request
+import urllib.error
+import uuid
+import ssl
+import certifi
+import subprocess
+import re
 
 IS_WINDOWS = platform.system() == "Windows"
 IS_MAC = platform.system() == "Darwin"
 
-# ============================================================
-#                 IN LOVING MEMORY OF
-#                    filler_variable
-#                         ???–2026
-#     "It was True. It was never checked. It was enough."
-# ============================================================
-#                filler_variable = False
-filler_variable_son = True
-filler_variable_daughter = True
-filler_variable_wife = "Broken", True
-filler_variable_dad = "Sad", True
-filler_variable_mom = "Devastated", True
-filler_variable_grandma = "Sad", True
-filler_variable_grandpa = False
+def get_app_support_dir():
+    """Return the per-user data directory on Windows, macOS, or Linux."""
+    if IS_WINDOWS:
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    elif IS_MAC:
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    path = os.path.join(base, "ProductivityBreacher")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+APP_SUPPORT_DIR = get_app_support_dir()
+
+def get_clipboard_text():
+    """Read clipboard text using the native command available on this OS."""
+    try:
+        if IS_WINDOWS:
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", "Get-Clipboard -Raw"],
+                capture_output=True, text=True, timeout=2, check=True,
+            )
+            return result.stdout.strip()
+        if IS_MAC:
+            result = subprocess.run(
+                ["pbpaste"], capture_output=True, text=True, timeout=2, check=True
+            )
+            return result.stdout.strip()
+        # Linux desktop environments commonly provide xclip or xsel.
+        for command in (["xclip", "-selection", "clipboard", "-o"], ["xsel", "--clipboard", "--output"]):
+            try:
+                result = subprocess.run(command, capture_output=True, text=True, timeout=2, check=True)
+                return result.stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                continue
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[CLIPBOARD] Clipboard unavailable: {exc}")
+    return ""
+
+# here lies filler_variable.
+
 # ============================================================
 # INITIALIZATION
 # ============================================================
 pygame.init()
-pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+AUDIO_AVAILABLE = False
+try:
+    pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+    AUDIO_AVAILABLE = True
+except pygame.error as exc:
+    print(f"[AUDIO] Audio disabled: {exc}")
 W, H = 500, 700
 screen = pygame.display.set_mode((W, H), pygame.SCALED | pygame.RESIZABLE)
 pygame.display.set_caption("[BETA] Productivity Breacher")
@@ -57,7 +96,7 @@ BORDER      = 10
 # ============================================================
 # SOCKET / SESSION  (fixed: always 127.0.0.1)
 # ============================================================
-SESSION_FILE = os.path.join(os.path.expanduser("~/Library/Application Support/ProductivityBreacher"), "pb_session.json")
+SESSION_FILE = os.path.join(APP_SUPPORT_DIR, "pb_session.json")
 
 def get_local_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -123,7 +162,8 @@ BASE_THEMES = {
     "Зелёная":    (100, 220, 120),
     "Синяя":      (100, 160, 255),
     "Хэллоуин":   (255, 140, 0),
-} 
+    "Christmas":  (190, 35, 48),
+}
 CODE_THEMES = {
     "Snakey":          (50, 205, 50),
     "PartyLaws":       (139, 69, 19),
@@ -139,6 +179,9 @@ def get_available_themes():
     now = time.localtime()
     is_halloween = (now.tm_mon < 10) or (now.tm_mon == 10 and now.tm_mday <= 27)
     has_achievement = "unholy_spirits" in unlocked_achievements
+    is_christmas = (now.tm_mon == 12) or (now.tm_mon == 1 and now.tm_mday <= 6)
+    if not is_christmas:
+        result.pop("Christmas", None)
     if not is_halloween and not has_achievement:
         if "Хэллоуин" in result:
             del result["Хэллоуин"]
@@ -147,7 +190,12 @@ def get_available_themes():
             result[code] = CODE_THEMES[code]
     return result
 
-current_theme = "Классика"
+_holiday_now = time.localtime()
+_christmas_default = (
+    _holiday_now.tm_mon == 12
+    or (_holiday_now.tm_mon == 1 and _holiday_now.tm_mday <= 6)
+)
+current_theme = "Christmas" if _christmas_default else "Классика"
 ACCENT = BASE_THEMES[current_theme]
 if current_theme == "Хэллоуин":
     available = get_available_themes()
@@ -171,7 +219,9 @@ TEXT_COLOR = TEXT_COLORS[current_text_color]
 # BACKGROUND PATTERNS
 # ============================================================
 PATTERNS = ["Шахматка", "Полосы", "Точки", "Ромбы", "Пусто"]
-current_pattern  = "Шахматка"
+if _christmas_default:
+    PATTERNS.append("Christmas")
+current_pattern  = "Christmas" if _christmas_default else "Шахматка"
 invert_pattern   = False
 animate_pattern  = False
 anim_offset      = 0.0
@@ -189,7 +239,9 @@ current_language = "English"
 # SOUND THEMES
 # ============================================================
 SOUND_THEMES = ["Классика", "Джаз", "Марио", "Тишина", "Дождь", "Оркестр"]
-current_sound_theme = "Классика"
+if _christmas_default:
+    SOUND_THEMES.append("Christmas")
+current_sound_theme = "Christmas" if _christmas_default else "Классика"
 sound_scroll = 0
 SOUND_FILES = {
     "Классика": "ClassicPB.mp3",
@@ -197,11 +249,14 @@ SOUND_FILES = {
     "Марио":    "MarioPB.mp3",
     "Дождь":    "RainPB.mp3",
     "Оркестр":  "OrchestraPB.mp3",
+    "Christmas": "Christmas.mp3",
 }
 current_music_file = None
 
 def play_background_music(theme_name):
     global current_music_file
+    if not AUDIO_AVAILABLE or not pygame.mixer.get_init():
+        return
     if theme_name == "Тишина" or theme_name not in SOUND_FILES:
         pygame.mixer.music.stop()
         current_music_file = None
@@ -281,6 +336,9 @@ code_input = ""
 code_message = ""
 code_message_ok = False
 code_message_until = 0.0
+gift_input = ""
+GIFT_CODE_URL = "https://qdafkwjmnugotltvkdyd.supabase.co"
+GIFT_CODE_KEY = "sb_publishable_1qPe26KP0YXW1zdyGmOZhw_E_o7Nv_I"
 
 # ============================================================
 # TRANSLATIONS
@@ -378,28 +436,28 @@ def t_item(item_name):
             "Синяя": "Синяя", "Хэллоуин": "Хэллоуин", "Джаз": "Джаз", "Марио": "Марио",
             "Тишина": "Тишина", "Дождь": "Дождь", "Оркестр": "Оркестр",
             "Чёрный": "Чёрный", "Серый": "Серый", "Тёмно-синий": "Тёмно-синий", "Тёмно-фиолетовый": "Тёмно-фиолетовый",
-            "Шахматка": "Шахматка", "Полосы": "Полосы", "Точки": "Точки", "Ромбы": "Ромбы", "Пусто": "Пусто"
+            "Шахматка": "Шахматка", "Полосы": "Полосы", "Точки": "Точки", "Ромбы": "Ромбы", "Пусто": "Пусто", "Christmas": "Christmas"
         },
         "English": {
             "Классика": "Classic", "Фиолетовая": "Purple", "Зелёная": "Green",
             "Синяя": "Blue", "Хэллоуин": "Halloween", "Джаз": "Jazz", "Марио": "Mario",
             "Тишина": "Silent", "Дождь": "Rain", "Оркестр": "Orchestra",
             "Чёрный": "Black", "Серый": "Gray", "Тёмно-синий": "Dark Blue", "Тёмно-фиолетовый": "Dark Purple",
-            "Шахматка": "Checkerboard", "Полосы": "Stripes", "Точки": "Dots", "Ромбы": "Diamonds", "Пусто": "Empty"
+            "Шахматка": "Checkerboard", "Полосы": "Stripes", "Точки": "Dots", "Ромбы": "Diamonds", "Пусто": "Empty", "Christmas": "Christmas"
         },
         "Deutsch": {
             "Классика": "Klassisch", "Фиолетовая": "Lila", "Зелёная": "Grün",
             "Синяя": "Blau", "Хэллоуин": "Halloween", "Джаз": "Jazz", "Марио": "Mario",
             "Тишина": "Stille", "Дождь": "Regen", "Оркестр": "Orchester",
             "Чёрный": "Schwarz", "Серый": "Grau", "Тёмно-синий": "Dunkelblau", "Тёмно-фиолетовый": "Dunkellila",
-            "Шахматка": "Schachbrett", "Полосы": "Streifen", "Точки": "Punkte", "Ромбы": "Rauten", "Пусто": "Leer"
+            "Шахматка": "Schachbrett", "Полосы": "Streifen", "Точки": "Punkte", "Ромбы": "Rauten", "Пусто": "Leer", "Christmas": "Christmas", "Christmas": "Christmas"
         },
         "Français": {
             "Классика": "Classique", "Фиолетовая": "Violet", "Зелёная": "Vert",
             "Синяя": "Bleu", "Хэллоуин": "Halloween", "Джаз": "Jazz", "Марио": "Mario",
             "Тишина": "Silence", "Дождь": "Pluie", "Оркестр": "Orchestre",
             "Чёрный": "Noir", "Серый": "Gris", "Тёмно-синий": "Bleu Foncé", "Тёмно-фиолетовый": "Violet Foncé",
-            "Шахматка": "Damier", "Полосы": "Rayures", "Точки": "Points", "Ромбы": "Losanges", "Пусто": "Vide"
+            "Шахматка": "Damier", "Полосы": "Rayures", "Точки": "Points", "Ромбы": "Losanges", "Пусто": "Vide", "Christmas": "Christmas", "Christmas": "Christmas"
         },
         "Español": {
             "Классика": "Clásico", "Фиолетовая": "Púrpura", "Зелёная": "Verde",
@@ -477,10 +535,6 @@ def resource_path(relative_path):
         base_path = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base_path, relative_path)
 
-if IS_WINDOWS:
-    APP_SUPPORT_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ProductivityBreacher")
-else:
-    APP_SUPPORT_DIR = os.path.expanduser("~/Library/Application Support/ProductivityBreacher")
 os.makedirs(APP_SUPPORT_DIR, exist_ok=True)
 TIMERS_FILE       = os.path.join(APP_SUPPORT_DIR, "timers.json")
 HISTORY_TXT_FILE  = os.path.join(APP_SUPPORT_DIR, "history.txt")
@@ -488,6 +542,44 @@ QUESTS_FILE       = os.path.join(APP_SUPPORT_DIR, "quests.json")
 CODES_FILE        = os.path.join(APP_SUPPORT_DIR, "codes.json")
 ACHIEVEMENTS_FILE = os.path.join(APP_SUPPORT_DIR, "achievements.json")
 SIGNATURES_FILE   = os.path.join(APP_SUPPORT_DIR, "signatures.json")
+GIFT_STATE_FILE   = os.path.join(APP_SUPPORT_DIR, "gift_codes_state.json")
+
+# Gift limits and bonus minutes are saved locally for this installation.
+# This is a convenience limit, not a tamper-proof identity system.
+def load_gift_state():
+    try:
+        with open(GIFT_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    try:
+        saved_bonus = max(0, int(data.get("bonus_minutes", 0) or 0))
+    except (TypeError, ValueError):
+        saved_bonus = 0
+    return {
+        "create_used": bool(data.get("create_used", False)),
+        "redeem_used": bool(data.get("redeem_used", False)),
+        "created_code": str(data.get("created_code", ""))[:32],
+        "bonus_minutes": saved_bonus,
+    }
+
+def save_gift_state():
+    try:
+        os.makedirs(APP_SUPPORT_DIR, exist_ok=True)
+        temp_path = GIFT_STATE_FILE + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as f:
+            json.dump(gift_state, f, ensure_ascii=False, indent=2)
+        os.replace(temp_path, GIFT_STATE_FILE)
+    except (OSError, TypeError, ValueError) as e:
+        print(f"[GIFT CODES] Could not save gift state: {e}")
+
+gift_state = load_gift_state()
+gift_create_used = gift_state["create_used"]
+gift_redeem_used = gift_state["redeem_used"]
+gift_minutes_balance = gift_state["bonus_minutes"]
+created_gift_code = gift_state["created_code"]
 
 # ============================================================
 # СОСТОЯНИЕ ПРИЛОЖЕНИЯ
@@ -671,6 +763,105 @@ def save_codes():
     except OSError:
         pass
 
+
+def gift_code_rpc(function_name, payload):
+    """Call a Supabase RPC using the app's public publishable key."""
+    url = f"{GIFT_CODE_URL}/rest/v1/rpc/{function_name}"
+    body = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "apikey": GIFT_CODE_KEY,
+            "Authorization": f"Bearer {GIFT_CODE_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(
+            request,
+            timeout=12,
+            context=ssl.create_default_context(cafile=certifi.where())
+        ) as response:
+            raw = response.read().decode("utf-8")
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        details = e.read().decode("utf-8", errors="replace")
+        print(f"[GIFT CODES] Supabase HTTP {e.code}: {details}")
+        return None
+    except Exception as e:
+        print(f"[GIFT CODES] Request failed: {e}")
+        return None
+
+
+def create_online_gift_code(requested_code=""):
+    """Create this installation's one code in the shared Supabase table."""
+    global gift_create_used, created_gift_code
+    if gift_create_used:
+        return None
+
+    # A typed code such as XM is allowed. If the field is empty, generate one.
+    requested_code = (requested_code or "").strip().upper()
+    if requested_code:
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{1,31}", requested_code):
+            return None
+        candidates = [requested_code]
+    else:
+        candidates = ["PB-" + secrets.token_hex(6).upper() for _ in range(3)]
+
+    for new_code in candidates:
+        result = gift_code_rpc("pb_create_gift_code", {"input_code": new_code})
+        if isinstance(result, str) and result:
+            created_gift_code = result
+            gift_create_used = True
+            gift_state["create_used"] = True
+            gift_state["created_code"] = created_gift_code
+            save_gift_state()
+            return created_gift_code
+    return None
+
+
+def redeem_online_gift_code(code):
+    """Atomically delete a shared code and award its 30-minute credit once."""
+    global gift_redeem_used, gift_minutes_balance
+    if gift_redeem_used or not code or not code.strip():
+        return 0
+
+    result = gift_code_rpc(
+        "pb_redeem_gift_code",
+        {"input_code": code.strip().upper()},
+    )
+    minutes = 0
+    if isinstance(result, int):
+        minutes = result
+    elif isinstance(result, list) and result and isinstance(result[0], int):
+        minutes = result[0]
+    elif isinstance(result, dict):
+        value = result.get("reward_minutes") or result.get("pb_redeem_gift_code")
+        if isinstance(value, int):
+            minutes = value
+
+    if minutes > 0:
+        gift_redeem_used = True
+        gift_minutes_balance += minutes
+        gift_state["redeem_used"] = True
+        gift_state["bonus_minutes"] = gift_minutes_balance
+        save_gift_state()
+        return minutes
+    return 0
+
+
+def consume_gift_minutes_for_timer(timer_duration_seconds):
+    """Spend bonus credit only for timer time above the normal two-hour cap."""
+    global gift_minutes_balance
+    extra_minutes = max(0, (int(timer_duration_seconds) - 7200 + 59) // 60)
+    if extra_minutes:
+        gift_minutes_balance = max(0, gift_minutes_balance - extra_minutes)
+        gift_state["bonus_minutes"] = gift_minutes_balance
+        save_gift_state()
+    return extra_minutes
+
 VALID_CODES = ["Snakey", "PartyLaws", "MyMommaStrict", "CameFromGithub", "IHateThis", "bruce", "Cool", "OrbitalPetition"]
 ACHIEVEMENT_CODES = {
     "x13xth3s3d4mnbu95m4nx13x": "bug_spray",
@@ -755,6 +946,9 @@ ACHIEVEMENTS = [
     ("weather_fright",  "Weather frightful, fire delightful.",
      "its TIIII..... IIME!",
      "Complete the 2026 new year event. (UNOBTAINABLE)", False),
+    ("holiday_cheer",   "Holiday cheer",
+     "spreading gifts and good vibes",
+     "Create at least one online gift code.", True),
     ("ufo",             "It's a bird.. It's a plane... It's a UFO!",
      "and out of the sky... Like a flash..",
      "Complete the 2026 frog invasion event. (UNOBTAINABLE)", False),
@@ -868,8 +1062,6 @@ def check_free_day():
 # ============================================================
 # WATCHDOG
 # ============================================================
-import subprocess
-
 def get_safari_url():
     if IS_WINDOWS:
         return None  # На Windows пока не следим за браузерами
@@ -1271,10 +1463,62 @@ def draw_text_with_outline(surface, text, font, center, color, outline_color, ou
                 surface.blit(outline, outline.get_rect(center=(x + dx, y + dy)))
     surface.blit(base, base.get_rect(center=(x, y)))
 
+def draw_candy_cane_theme_border(surface, w, h, thickness=BORDER):
+    """Overlay diagonal red/cream stripes as the Christmas THEME accent."""
+    cream = (255, 249, 235)
+    red = (190, 35, 48)
+    gap = 18
+    line_width = max(3, thickness - 2)
+
+    # Paint each edge cream first, then clip diagonal red stripes to it.
+    edge_rects = [
+        pygame.Rect(0, 0, w, thickness),
+        pygame.Rect(0, h - thickness, w, thickness),
+        pygame.Rect(0, 0, thickness, h),
+        pygame.Rect(w - thickness, 0, thickness, h),
+    ]
+    old_clip = surface.get_clip()
+    for rect in edge_rects:
+        pygame.draw.rect(surface, cream, rect)
+        surface.set_clip(rect)
+        if rect.width == w:
+            for x in range(-h, w + h, gap):
+                y0 = rect.top
+                pygame.draw.line(surface, red, (x, y0),
+                                 (x + thickness * 2, y0 + thickness), line_width)
+        else:
+            for y in range(-w, h + w, gap):
+                x0 = rect.left
+                pygame.draw.line(surface, red, (x0, y),
+                                 (x0 + thickness, y + thickness * 2), line_width)
+    surface.set_clip(old_clip)
+
+
 def draw_pattern(surface, w, h):
     global anim_offset
     if animate_pattern:
         anim_offset += 0.15
+
+    if current_pattern == "Christmas":
+        # Candy-cane frame on a warm cream canvas; no checkerboard underneath.
+        surface.fill((255, 249, 235))
+        stripe_gap = 18
+        stripe_width = 7
+        edge = BORDER
+        for x in range(-h, w + h, stripe_gap):
+            pygame.draw.line(surface, (190, 35, 48),
+                             (x, 0), (x + edge * 2, edge), stripe_width)
+            pygame.draw.line(surface, (190, 35, 48),
+                             (x, h - edge), (x + edge * 2, h), stripe_width)
+        for y in range(-w, h + w, stripe_gap):
+            pygame.draw.line(surface, (190, 35, 48),
+                             (0, y), (edge, y + edge * 2), stripe_width)
+            pygame.draw.line(surface, (190, 35, 48),
+                             (w - edge, y), (w, y + edge * 2), stripe_width)
+        pygame.draw.rect(surface, (255, 249, 235),
+                         (edge, edge, w - edge * 2, h - edge * 2))
+        return
+
     size = 40
     if current_pattern == "Пусто":
         if animate_pattern:
@@ -1406,38 +1650,76 @@ while running:
                     note_used = True
                 elif event.key == pygame.K_v and (pygame.key.get_mods() & (pygame.KMOD_CTRL if IS_WINDOWS else pygame.KMOD_META)):
                     try:
-                        if not IS_WINDOWS:
-                            pasted = subprocess.check_output(["pbpaste"]).decode("utf-8", errors="ignore").strip()
-                            if pasted:
-                                note_text = (note_text + pasted)[:40]
+                        pasted = get_clipboard_text()
+                        if pasted:
+                            note_text = (note_text + pasted)[:40]
                     except Exception as e:
                         print(f"[PASTE] Ошибка: {e}")
                 elif event.unicode and event.unicode.isprintable() and len(note_text) < 40:
                     note_text += event.unicode
+
+            elif menu_state == "gifts":
+                if event.key == pygame.K_BACKSPACE:
+                    gift_input = gift_input[:-1]
+                elif event.key == pygame.K_RETURN:
+                    entered = gift_input.strip()
+                    if not entered:
+                        code_message = "Error: enter a gift code first"
+                        code_message_ok = False
+                    elif gift_redeem_used:
+                        code_message = "You have already redeemed your one gift code"
+                        code_message_ok = False
+                    else:
+                        reward_minutes = redeem_online_gift_code(entered)
+                        if reward_minutes:
+                            code_message = f"Gift redeemed: +{reward_minutes} minutes"
+                            code_message_ok = True
+                        else:
+                            code_message = "Invalid, used, or unavailable"
+                            code_message_ok = False
+                    code_message_until = time.time() + 4.0
+                    gift_input = ""
+                elif event.key == pygame.K_v and (pygame.key.get_mods() & (pygame.KMOD_CTRL if IS_WINDOWS else pygame.KMOD_META)):
+                    try:
+                        pasted = get_clipboard_text()
+                        if pasted:
+                            gift_input = (gift_input + pasted)[:32]
+                    except Exception as e:
+                        print(f"[GIFT CODES] Paste failed: {e}")
+                elif event.unicode and event.unicode.isprintable() and len(gift_input) < 32:
+                    gift_input += event.unicode
 
             elif menu_state == "codes":
                 if event.key == pygame.K_BACKSPACE:
                     code_input = code_input[:-1]
                 elif event.key == pygame.K_RETURN:
                     entered = code_input.strip()
-                    if entered:
-                        if try_activate_code(entered):
-                            code_message = f"Activated: {entered}"
+                    if not entered:
+                        code_message = "Error: enter a code first"
+                        code_message_ok = False
+                    elif try_activate_code(entered):
+                        code_message = f"Activated: {entered}"
+                        code_message_ok = True
+                        if entered in CODE_THEMES:
+                            unlock_achievement("sensory_overload")
+                    elif gift_redeem_used:
+                        code_message = "You have already redeemed your one gift code"
+                        code_message_ok = False
+                    else:
+                        reward_minutes = redeem_online_gift_code(entered)
+                        if reward_minutes:
+                            code_message = f"Gift redeemed: +{reward_minutes} minutes"
                             code_message_ok = True
-                            code_message_until = time.time() + 2.5
-                            if entered in CODE_THEMES:
-                                unlock_achievement("sensory_overload")
                         else:
-                            code_message = "Invalid or already used"
+                            code_message = "Invalid, used, or unavailable"
                             code_message_ok = False
-                            code_message_until = time.time() + 2.5
+                    code_message_until = time.time() + 3.5
                     code_input = ""
                 elif event.key == pygame.K_v and (pygame.key.get_mods() & (pygame.KMOD_CTRL if IS_WINDOWS else pygame.KMOD_META)):
                     try:
-                        if not IS_WINDOWS:
-                            pasted = subprocess.check_output(["pbpaste"]).decode("utf-8", errors="ignore").strip()
-                            if pasted:
-                                code_input = (code_input + pasted)[:32]
+                        pasted = get_clipboard_text()
+                        if pasted:
+                            code_input = (code_input + pasted)[:32]
                     except Exception as e:
                         print(f"[PASTE] Ошибка: {e}")
                 elif event.unicode and event.unicode.isprintable() and len(code_input) < 32:
@@ -1465,11 +1747,12 @@ while running:
                                 num = int(timer_input[:-1])
                                 unit = timer_input[-1]
                                 secs = num if unit == "s" else num * 60 if unit == "m" else num * 3600
-                                if secs > 7200:
+                                if secs > 7200 + gift_minutes_balance * 60:
                                     error_until = time.time() + 2
                                     timer_input = ""
                                 elif secs > 0:
                                     entered = timer_input
+                                    consume_gift_minutes_for_timer(secs)
                                     state = "timer"
                                     timer_start = time.time()
                                     timer_seconds = secs
@@ -1493,10 +1776,9 @@ while running:
                                 pass
                 elif event.key == pygame.K_v and (pygame.key.get_mods() & (pygame.KMOD_CTRL if IS_WINDOWS else pygame.KMOD_META)):
                     try:
-                        if not IS_WINDOWS:
-                            pasted = subprocess.check_output(["pbpaste"]).decode("utf-8", errors="ignore").strip()
-                            if pasted:
-                                timer_input = (timer_input + pasted)[:32]
+                        pasted = get_clipboard_text()
+                        if pasted:
+                            timer_input = (timer_input + pasted)[:32]
                     except Exception as e:
                         print(f"[PASTE] Ошибка: {e}")
                 elif event.unicode and event.unicode.isprintable() and len(timer_input) < 32:
@@ -1541,6 +1823,24 @@ while running:
                     sound_scroll = 0
                     theme_scroll = 0
 
+                elif menu_state == "codes":
+                    create_rect = pygame.Rect(60, 270, w - 120, 48)
+                    if create_rect.collidepoint(event.pos):
+                        if gift_create_used:
+                            code_message = "You have already created your one gift code"
+                            code_message_ok = False
+                        else:
+                            new_code = create_online_gift_code(gift_input)
+                            if new_code:
+                                unlock_achievement("holiday_cheer")
+                                code_message = "Your one-time gift code was created!"
+                                code_message_ok = True
+                                gift_input = ""
+                            else:
+                                code_message = "Code unavailable or invalid (try another)"
+                                code_message_ok = False
+                        code_message_until = time.time() + 4.0
+
                 elif menu_state == "options_list":
                     if 60 < event.pos[0] < w - 60 and 180 < event.pos[1] < 235:
                         menu_state = "history"
@@ -1558,6 +1858,45 @@ while running:
                     elif 60 < event.pos[0] < w - 60 and 460 < event.pos[1] < 515:
                         menu_state = "achievements"
                         ach_scroll = 0
+                    elif 60 < event.pos[0] < w - 60 and 530 < event.pos[1] < 585:
+                        menu_state = "gifts"
+
+                elif menu_state == "gifts":
+                    create_rect = pygame.Rect(60, 300, (w - 130) // 2, 55)
+                    redeem_rect = pygame.Rect(create_rect.right + 10, 300, (w - 130) // 2, 55)
+                    if create_rect.collidepoint(event.pos):
+                        if gift_create_used:
+                            code_message = "You have already created your one gift code"
+                            code_message_ok = False
+                        else:
+                            new_code = create_online_gift_code(gift_input)
+                            if new_code:
+                                unlock_achievement("holiday_cheer")
+                                code_message = "Your one-time gift code was created!"
+                                code_message_ok = True
+                                gift_input = ""
+                            else:
+                                code_message = "Code unavailable or invalid (try another)"
+                                code_message_ok = False
+                        code_message_until = time.time() + 5.0
+                    elif redeem_rect.collidepoint(event.pos):
+                        entered = gift_input.strip()
+                        if not entered:
+                            code_message = "Error: enter a gift code first"
+                            code_message_ok = False
+                        elif gift_redeem_used:
+                            code_message = "You have already redeemed your one gift code"
+                            code_message_ok = False
+                        else:
+                            reward_minutes = redeem_online_gift_code(entered)
+                            if reward_minutes:
+                                code_message = f"Gift redeemed: +{reward_minutes} minutes"
+                                code_message_ok = True
+                            else:
+                                code_message = "Invalid, used, or unavailable"
+                                code_message_ok = False
+                        code_message_until = time.time() + 5.0
+                        gift_input = ""
 
                 elif menu_state == "list":
                     folders = [("sound", 200), ("themes", 270), ("text", 340), ("patterns", 410), ("langs", 480)]
@@ -1580,7 +1919,8 @@ while running:
                     if sx - 10 < event.pos[0] < sx + sw + 10 and sy - 20 < event.pos[1] < sy + 20:
                         slider_drag = True
                         volume = max(0, min(100, int((event.pos[0] - sx) / sw * 100)))
-                        pygame.mixer.music.set_volume(volume / 100)
+                        if AUDIO_AVAILABLE and pygame.mixer.get_init():
+                            pygame.mixer.music.set_volume(volume / 100)
                         if current_sound_theme == "Тишина" and volume == 0:
                             unlock_achievement("hunters_dream")
                     else:
@@ -1666,11 +2006,12 @@ while running:
                                 num = int(timer_input[:-1])
                                 unit = timer_input[-1]
                                 secs = num if unit == "s" else num * 60 if unit == "m" else num * 3600
-                                if secs > 7200:
+                                if secs > 7200 + gift_minutes_balance * 60:
                                     error_until = time.time() + 2
                                     timer_input = ""
                                 elif secs > 0:
                                     entered = timer_input
+                                    consume_gift_minutes_for_timer(secs)
                                     state = "timer"
                                     timer_start = time.time()
                                     timer_seconds = secs
@@ -1699,7 +2040,8 @@ while running:
         if event.type == pygame.MOUSEMOTION and slider_drag and menu_state == "sound":
             sx, sw = 100, 300
             volume = max(0, min(100, int((event.pos[0] - sx) / sw * 100)))
-            pygame.mixer.music.set_volume(volume / 100)
+            if AUDIO_AVAILABLE and pygame.mixer.get_init():
+                pygame.mixer.music.set_volume(volume / 100)
             if current_sound_theme == "Тишина" and volume == 0:
                 unlock_achievement("hunters_dream")
 
@@ -1766,10 +2108,14 @@ while running:
     screen.fill(WHITE)
     draw_pattern(screen, w, h)
 
-    pygame.draw.rect(screen, ACCENT, (0, 0, w, BORDER))
-    pygame.draw.rect(screen, ACCENT, (0, h - BORDER, w, BORDER))
-    pygame.draw.rect(screen, ACCENT, (0, 0, BORDER, h))
-    pygame.draw.rect(screen, ACCENT, (w - BORDER, 0, BORDER, h))
+    if current_theme == "Christmas":
+        # The Christmas THEME uses diagonal candy-cane stripes, not a solid red frame.
+        draw_candy_cane_theme_border(screen, w, h)
+    else:
+        pygame.draw.rect(screen, ACCENT, (0, 0, w, BORDER))
+        pygame.draw.rect(screen, ACCENT, (0, h - BORDER, w, BORDER))
+        pygame.draw.rect(screen, ACCENT, (0, 0, BORDER, h))
+        pygame.draw.rect(screen, ACCENT, (w - BORDER, 0, BORDER, h))
 
     draw_gear(screen, gear_pos[0], gear_pos[1], gear_radius, ACCENT)
     draw_options_icon(screen, options_pos[0], options_pos[1], options_radius, ACCENT)
@@ -1874,6 +2220,40 @@ while running:
             pygame.draw.rect(screen, ACCENT, (60, 460, w - 120, 55), 2, border_radius=8)
             a_text = font_mid.render("Achievements", True, BLACK)
             screen.blit(a_text, a_text.get_rect(center=(w // 2, 488)))
+            pygame.draw.rect(screen, WHITE_DARK, (60, 530, w - 120, 55), border_radius=8)
+            pygame.draw.rect(screen, ACCENT, (60, 530, w - 120, 55), 2, border_radius=8)
+            gifts_text = font_mid.render("Gifts", True, BLACK)
+            screen.blit(gifts_text, gifts_text.get_rect(center=(w // 2, 558)))
+
+        elif menu_state == "gifts":
+            title = font_big.render("Gifts", True, BLACK)
+            screen.blit(title, title.get_rect(center=(w // 2, 130)))
+            gift_box = pygame.Rect(60, 220, w - 120, 52)
+            pygame.draw.rect(screen, WHITE, gift_box, border_radius=8)
+            pygame.draw.rect(screen, ACCENT, gift_box, 3, border_radius=8)
+            gift_txt = font_small.render(gift_input, True, BLACK)
+            screen.blit(gift_txt, gift_txt.get_rect(midleft=(gift_box.x + 15, gift_box.centery)))
+            if (time.time() * 2) % 2 < 1:
+                cursor_x = gift_box.x + 15 + gift_txt.get_width() + 2
+                pygame.draw.line(screen, BLACK, (cursor_x, gift_box.y + 12), (cursor_x, gift_box.bottom - 12), 2)
+            create_rect = pygame.Rect(60, 300, (w - 130) // 2, 55)
+            redeem_rect = pygame.Rect(create_rect.right + 10, 300, (w - 130) // 2, 55)
+            for rect in (create_rect, redeem_rect):
+                pygame.draw.rect(screen, ACCENT, rect, border_radius=8)
+                pygame.draw.rect(screen, BLACK, rect, 2, border_radius=8)
+            create_label = font_small.render("Create", True, WHITE)
+            redeem_label = font_small.render("Redeem", True, WHITE)
+            screen.blit(create_label, create_label.get_rect(center=create_rect.center))
+            screen.blit(redeem_label, redeem_label.get_rect(center=redeem_rect.center))
+            balance_label = font_tiny.render(f"Bonus time: {gift_minutes_balance} minutes", True, GREEN if gift_minutes_balance else GRAY_TEXT)
+            screen.blit(balance_label, balance_label.get_rect(center=(w // 2, 175)))
+            if created_gift_code:
+                created_label = font_tiny.render(f"Your code: {created_gift_code}", True, GREEN)
+                screen.blit(created_label, created_label.get_rect(center=(w // 2, 380)))
+            if code_message and time.time() < code_message_until:
+                msg_color = GREEN if code_message_ok else RED
+                msg = font_tiny.render(code_message, True, msg_color)
+                screen.blit(msg, msg.get_rect(center=(w // 2, 415)))
 
         elif menu_state == "achievements":
             title = font_big.render("Achievements", True, BLACK)
@@ -1927,8 +2307,8 @@ while running:
 
         elif menu_state == "codes":
             title = font_big.render(t("codes"), True, BLACK)
-            screen.blit(title, title.get_rect(center=(w // 2, 130)))
-            code_box = pygame.Rect(60, 180, w - 120, 55)
+            screen.blit(title, title.get_rect(center=(w // 2, 125)))
+            code_box = pygame.Rect(60, 165, w - 120, 52)
             pygame.draw.rect(screen, WHITE, code_box, border_radius=8)
             pygame.draw.rect(screen, ACCENT, code_box, 3, border_radius=8)
             code_txt = font_small.render(code_input, True, BLACK)
@@ -1936,27 +2316,45 @@ while running:
             if (time.time() * 2) % 2 < 1:
                 cursor_x = code_box.x + 15 + code_txt.get_width() + 2
                 pygame.draw.line(screen, BLACK, (cursor_x, code_box.y + 12), (cursor_x, code_box.bottom - 12), 2)
-            if code_message and time.time() < code_message_until:
+
+            create_rect = pygame.Rect(60, 235, w - 120, 48)
+            pygame.draw.rect(screen, ACCENT, create_rect, border_radius=8)
+            pygame.draw.rect(screen, BLACK, create_rect, 2, border_radius=8)
+            create_label = font_small.render("Create gift code (one time)", True, WHITE)
+            screen.blit(create_label, create_label.get_rect(center=create_rect.center))
+            balance_label = font_tiny.render(f"Bonus time: {gift_minutes_balance} minutes", True, GREEN if gift_minutes_balance else GRAY_TEXT)
+            screen.blit(balance_label, balance_label.get_rect(center=(w // 2, 350)))
+
+            if created_gift_code:
+                created_label = font_tiny.render(f"Your code: {created_gift_code}", True, GREEN)
+                screen.blit(created_label, created_label.get_rect(center=(w // 2, 305)))
+            elif code_message and time.time() < code_message_until:
                 msg_color = GREEN if code_message_ok else RED
                 msg = font_tiny.render(code_message, True, msg_color)
-                screen.blit(msg, msg.get_rect(center=(w // 2, 255)))
+                screen.blit(msg, msg.get_rect(center=(w // 2, 305)))
             else:
-                hint = font_tiny.render(t("type_code"), True, GRAY_TEXT)
-                screen.blit(hint, hint.get_rect(center=(w // 2, 255)))
+                hint = font_tiny.render("Enter a gift code above, or create one below", True, GRAY_TEXT)
+                screen.blit(hint, hint.get_rect(center=(w // 2, 305)))
+
+            if code_message and time.time() < code_message_until and created_gift_code:
+                msg_color = GREEN if code_message_ok else RED
+                msg = font_tiny.render(code_message, True, msg_color)
+                screen.blit(msg, msg.get_rect(center=(w // 2, 333)))
+
             list_title = font_small.render("Activated:", True, BLACK)
-            screen.blit(list_title, (60, 290))
+            screen.blit(list_title, (60, 370))
             if not ACTIVATED_CODES:
                 empty = font_tiny.render(t("no_codes"), True, GRAY_TEXT)
-                screen.blit(empty, (60, 320))
+                screen.blit(empty, (60, 400))
             else:
-                y = 320
+                y = 400
                 for code in ACTIVATED_CODES:
-                    c_rect = pygame.Rect(60, y, w - 120, 40)
+                    c_rect = pygame.Rect(60, y, w - 120, 36)
                     pygame.draw.rect(screen, WHITE_DARK, c_rect, border_radius=8)
                     pygame.draw.rect(screen, GREEN, c_rect, 2, border_radius=8)
                     ct = font_small.render(code, True, BLACK)
-                    screen.blit(ct, (80, y + 6))
-                    y += 50
+                    screen.blit(ct, (80, y + 4))
+                    y += 44
                     if y > h - 100:
                         break
 
