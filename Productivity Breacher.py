@@ -1,6 +1,7 @@
 import pygame
 import sys
 import time
+from datetime import date
 import psutil
 import threading
 import random
@@ -604,6 +605,60 @@ request_phase_time   = 0.0
 request_used         = False
 cooldown_start_time  = 0.0
 theme_scroll = 0
+options_scroll = 0
+options_scroll_drag = False
+options_scroll_drag_offset = 0
+
+# ============================================================
+# CHRISTMAS EVENT (date-driven; no manual True/False switches)
+# ============================================================
+CHRISTMAS_YEAR = 2026
+CHRISTMAS_GIFT_DAY = 31  # TESTING: change to 31 for the real Christmas event
+CHRISTMAS_GIFT_ANIMATION_DURATION = 5.2
+CHRISTMAS_EVENT_STATE_FILE = os.path.join(APP_SUPPORT_DIR, "christmas_event_2026.json")
+christmas_gift_triggered = False
+christmas_gift_animation_start = None
+christmas_gift_animation_done = False
+
+
+def get_christmas_present_count(today=None):
+    """Return 3 before Dec 20, 6 from Dec 20, and 9 from Dec 30, 2026."""
+    today = today or date.today()
+    if today.year != CHRISTMAS_YEAR:
+        return 3
+    if today >= date(CHRISTMAS_YEAR, 12, 30):
+        return 9
+    if today >= date(CHRISTMAS_YEAR, 12, 20):
+        return 6
+    return 3
+
+
+def is_christmas_gift_day(today=None):
+    """The first timer set on CHRISTMAS_GIFT_DAY can trigger the gift reveal."""
+    today = today or date.today()
+    return today == date(CHRISTMAS_YEAR, 12, CHRISTMAS_GIFT_DAY)
+
+
+def load_christmas_event_state():
+    global christmas_gift_triggered, christmas_gift_animation_done
+    try:
+        with open(CHRISTMAS_EVENT_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        christmas_gift_triggered = bool(data.get("gift_triggered", False))
+        christmas_gift_animation_done = bool(data.get("gift_animation_done", False))
+    except (OSError, json.JSONDecodeError, AttributeError):
+        christmas_gift_triggered = False
+        christmas_gift_animation_done = False
+
+
+def save_christmas_event_state():
+    try:
+        with open(CHRISTMAS_EVENT_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"gift_triggered": christmas_gift_triggered,
+                       "gift_animation_done": christmas_gift_animation_done}, f, indent=2)
+    except OSError as exc:
+        print(f"[CHRISTMAS] Could not save event state: {exc}")
+
 
 # ============================================================
 # FILES: timers.json
@@ -1434,6 +1489,7 @@ generate_quests()
 load_codes()
 load_achievements()
 load_signatures()
+load_christmas_event_state()
 
 for code in ["Snakey", "PartyLaws", "MyMommaStrict", "CameFromGithub"]:
     if code in ACTIVATED_CODES:
@@ -1614,6 +1670,145 @@ def draw_close_button(surface, w):
     pygame.draw.line(surface, BLACK, (cx + 12, cy - 12), (cx - 12, cy + 12), 3)
     return (cx, cy, 20)
 
+
+def draw_christmas_tree(surface, center_x, top_y, present_count=3):
+    """Draw a festive tree with 3, 6, or 9 sealed presents."""
+    green_dark = (18, 105, 61)
+    green_light = (28, 137, 77)
+    trunk = (116, 72, 39)
+    gold = (255, 202, 64)
+    pygame.draw.rect(surface, trunk, (center_x - 12, top_y + 150, 24, 34), border_radius=3)
+    pygame.draw.polygon(surface, green_dark, [(center_x, top_y), (center_x - 65, top_y + 85), (center_x + 65, top_y + 85)])
+    pygame.draw.polygon(surface, green_light, [(center_x, top_y + 42), (center_x - 82, top_y + 132), (center_x + 82, top_y + 132)])
+    pygame.draw.polygon(surface, green_dark, [(center_x, top_y + 85), (center_x - 98, top_y + 175), (center_x + 98, top_y + 175)])
+    pygame.draw.circle(surface, gold, (center_x, top_y - 4), 11)
+    for ox, oy, color in [(-25, 68, (220, 55, 55)), (25, 88, gold), (-48, 130, (80, 145, 235)), (48, 145, (220, 55, 55)), (0, 115, gold)]:
+        pygame.draw.circle(surface, color, (center_x + ox, top_y + oy), 6)
+    presents = [(-83, 190, (205, 55, 65)), (0, 190, (55, 135, 85)), (83, 190, (65, 105, 195))]
+    if present_count >= 6:
+        presents += [(-125, 244, (180, 90, 190)), (-42, 244, (220, 150, 45)), (42, 244, (55, 155, 175))]
+    if present_count >= 9:
+        presents += [(-125, 298, (185, 65, 65)), (-42, 298, (75, 125, 75)), (42, 298, (75, 95, 175))]
+    for offset_x, offset_y, color in presents:
+        box = pygame.Rect(center_x + offset_x - 29, top_y + offset_y, 58, 43)
+        pygame.draw.rect(surface, color, box, border_radius=5)
+        pygame.draw.rect(surface, gold, (box.centerx - 4, box.y, 8, box.height))
+        pygame.draw.rect(surface, gold, (box.x, box.y + 12, box.width, 7))
+        pygame.draw.ellipse(surface, gold, (box.centerx - 14, box.y - 9, 15, 12), 3)
+        pygame.draw.ellipse(surface, gold, (box.centerx - 1, box.y - 9, 15, 12), 3)
+
+
+def draw_christmas_gift_reveal(surface, elapsed):
+    """Full-screen Christmas reveal: gift shake, golden burst, then greeting."""
+    width, height = surface.get_size()
+    cx, cy = width // 2, height // 2 - 25
+
+    # Opaque night-sky backdrop: the timer and the rest of the app are fully hidden.
+    for y in range(height):
+        blend = y / max(1, height - 1)
+        color = (int(8 + 8 * blend), int(18 + 10 * blend), int(42 + 22 * blend))
+        pygame.draw.line(surface, color, (0, y), (width, y))
+
+    # Soft festive glow behind the main object.
+    glow = pygame.Surface((width, height), pygame.SRCALPHA)
+    for radius, alpha in ((190, 12), (145, 17), (100, 22)):
+        pygame.draw.circle(glow, (255, 190, 65, alpha), (cx, cy), radius)
+    surface.blit(glow, (0, 0))
+
+    # Slow falling snow, deterministic so it doesn't flicker between frames.
+    for i in range(72):
+        x = int((i * 97 + math.sin(elapsed * 1.4 + i) * 13) % max(1, width))
+        y = int((i * 53 + elapsed * (24 + (i % 5) * 7)) % max(1, height))
+        r = 1 if i % 4 else 2
+        pygame.draw.circle(surface, (205, 225, 250), (x, y), r)
+
+    if elapsed < 2.55:
+        # The present gathers energy, then shakes faster and harder.
+        shake_strength = 3 + int(min(1.0, elapsed / 2.55) * 15)
+        shake_x = int(math.sin(elapsed * (15 + elapsed * 8)) * shake_strength)
+        shake_y = int(math.cos(elapsed * (12 + elapsed * 7)) * (shake_strength // 2))
+        bob = int(math.sin(elapsed * 5) * 5)
+        gx, gy = cx + shake_x, cy + shake_y + bob
+        scale = 1.0 + 0.045 * math.sin(elapsed * 12)
+        box_w, box_h = int(132 * scale), int(112 * scale)
+        box = pygame.Rect(gx - box_w // 2, gy - box_h // 2 + 12, box_w, box_h)
+
+        # Shadow and warm halo.
+        pygame.draw.ellipse(surface, (3, 8, 20), (gx - 78, gy + 65, 156, 22))
+        pygame.draw.circle(surface, (255, 190, 65), (gx, gy), 82, 2)
+
+        # Gift body, lid, ribbon, and bow.
+        pygame.draw.rect(surface, (150, 25, 48), box, border_radius=13)
+        pygame.draw.rect(surface, (238, 67, 77), box, 3, border_radius=13)
+        pygame.draw.rect(surface, (255, 207, 86), (gx - 11, box.y, 22, box.height), border_radius=4)
+        pygame.draw.rect(surface, (255, 207, 86), (box.x, gy - 5, box.width, 16), border_radius=4)
+        lid = pygame.Rect(box.x - 9, box.y - 17, box.width + 18, 25)
+        pygame.draw.rect(surface, (185, 35, 54), lid, border_radius=8)
+        pygame.draw.rect(surface, (255, 220, 125), lid, 3, border_radius=8)
+        pygame.draw.ellipse(surface, (255, 213, 105), (gx - 31, lid.y - 24, 34, 24), 6)
+        pygame.draw.ellipse(surface, (255, 213, 105), (gx - 3, lid.y - 24, 34, 24), 6)
+        pygame.draw.circle(surface, (255, 230, 160), (gx, lid.y - 8), 7)
+
+        hint = font_small.render("A little Christmas surprise...", True, (235, 225, 205))
+        surface.blit(hint, hint.get_rect(center=(cx, cy + 125)))
+
+    elif elapsed < 3.35:
+        # Golden starburst and colorful confetti fly outward from the present.
+        burst_t = (elapsed - 2.55) / 0.8
+        for i in range(44):
+            angle = i * (math.tau / 44) + 0.12
+            distance = int(18 + burst_t * (95 + (i % 5) * 17))
+            px = cx + int(math.cos(angle) * distance)
+            py = cy + int(math.sin(angle) * distance)
+            color = ((255, 215, 90), (255, 245, 205), (235, 75, 95), (90, 190, 145))[i % 4]
+            size = max(1, int(5 * (1 - burst_t * 0.55)))
+            if i % 3 == 0:
+                pygame.draw.line(surface, color, (px - size, py), (px + size, py), 2)
+                pygame.draw.line(surface, color, (px, py - size), (px, py + size), 2)
+            else:
+                pygame.draw.circle(surface, color, (px, py), size)
+        flash_alpha = max(0, int(110 * (1 - burst_t)))
+        flash = pygame.Surface((width, height), pygame.SRCALPHA)
+        flash.fill((255, 235, 180, flash_alpha))
+        surface.blit(flash, (0, 0))
+
+    else:
+        # The reveal settles into a bright, celebratory greeting.
+        pulse = 1.0 + 0.035 * math.sin(elapsed * 4)
+        title_font = pygame.font.Font(None, int(66 * pulse))
+        title = title_font.render("Merry Christmas!", True, (255, 226, 145))
+        shadow = title_font.render("Merry Christmas!", True, (105, 25, 42))
+        surface.blit(shadow, shadow.get_rect(center=(cx + 3, cy - 5)))
+        surface.blit(title, title.get_rect(center=(cx, cy - 8)))
+
+        subtitle = font_mid.render("Wishing you a warm and wonderful day", True, (225, 237, 250))
+        surface.blit(subtitle, subtitle.get_rect(center=(cx, cy + 52)))
+
+        # Small decorative stars around the greeting.
+        for i in range(12):
+            angle = i * (math.tau / 12) + elapsed * 0.22
+            sx = cx + int(math.cos(angle) * (min(width, height) * 0.31))
+            sy = cy + int(math.sin(angle) * 105)
+            twinkle = 3 + int(2 * (0.5 + 0.5 * math.sin(elapsed * 5 + i)))
+            pygame.draw.line(surface, (255, 220, 130), (sx - twinkle, sy), (sx + twinkle, sy), 2)
+            pygame.draw.line(surface, (255, 220, 130), (sx, sy - twinkle), (sx, sy + twinkle), 2)
+
+
+def draw_scrollbar(surface, track_rect, content_height, viewport_height, scroll, max_scroll):
+    """Draw a visible scrollbar and return its draggable thumb rectangle."""
+    pygame.draw.rect(surface, (225, 225, 225), track_rect, border_radius=6)
+    if max_scroll <= 0:
+        thumb_h = track_rect.height
+        thumb_y = track_rect.y
+    else:
+        thumb_h = max(38, int(track_rect.height * viewport_height / content_height))
+        thumb_h = min(track_rect.height, thumb_h)
+        travel = track_rect.height - thumb_h
+        thumb_y = track_rect.y + int(travel * scroll / max_scroll)
+    thumb = pygame.Rect(track_rect.x, thumb_y, track_rect.width, thumb_h)
+    pygame.draw.rect(surface, ACCENT, thumb, border_radius=6)
+    return thumb
+
 # ============================================================
 # MAIN LOOP
 # ============================================================
@@ -1768,6 +1963,10 @@ while running:
                                     save_history(timer_history)
                                     progress_quest("timers_count")
                                     unlock_achievement("first_timer")
+                                    if (is_christmas_gift_day() and not christmas_gift_triggered):
+                                        christmas_gift_triggered = True
+                                        christmas_gift_animation_start = time.time()
+                                        save_christmas_event_state()
                                     if secs == 1:
                                         unlock_achievement("buzzkill")
                                     if len(timer_history) >= 100:
@@ -1797,8 +1996,38 @@ while running:
                 theme_scroll -= event.y * 30
                 max_scroll = max(0, len(get_available_themes()) * 65 - 350)
                 theme_scroll = max(0, min(theme_scroll, max_scroll))
+            elif menu_state == "options_list":
+                viewport = pygame.Rect(48, 155, w - 96, h - 255)
+                if viewport.collidepoint(pygame.mouse.get_pos()):
+                    options_scroll -= event.y * 42
+                    options_max_scroll = max(0, 900 - viewport.height)
+                    options_scroll = max(0, min(options_scroll, options_max_scroll))
 
         if event.type == pygame.MOUSEBUTTONDOWN:
+            # Only the primary mouse button activates controls. Middle/right clicks
+            # are ignored so MB3 can never accidentally open a menu item.
+            if event.button != 1:
+                continue
+            if menu_state == "options_list":
+                options_viewport = pygame.Rect(48, 155, w - 96, h - 255)
+                options_track = pygame.Rect(w - 43, options_viewport.y, 9, options_viewport.height)
+                options_max_scroll = max(0, 900 - options_viewport.height)
+                if options_track.collidepoint(event.pos) and options_max_scroll > 0:
+                    thumb_h = max(38, int(options_track.height * options_viewport.height / 900))
+                    thumb_h = min(options_track.height, thumb_h)
+                    thumb_travel = options_track.height - thumb_h
+                    thumb_y = options_track.y + int(thumb_travel * options_scroll / options_max_scroll)
+                    thumb_rect = pygame.Rect(options_track.x, thumb_y, options_track.width, thumb_h)
+                    if thumb_rect.collidepoint(event.pos):
+                        options_scroll_drag = True
+                        options_scroll_drag_offset = event.pos[1] - thumb_rect.y
+                    else:
+                        new_thumb_y = max(options_track.y, min(event.pos[1] - thumb_h // 2, options_track.bottom - thumb_h))
+                        ratio = (new_thumb_y - options_track.y) / max(1, thumb_travel)
+                        options_scroll = int(ratio * options_max_scroll)
+                        options_scroll_drag = True
+                        options_scroll_drag_offset = thumb_h // 2
+                    continue
             if state == "cooldown" and request_btn_rect is not None:
                 if request_btn_rect.collidepoint(event.pos):
                     if request_phase == "button":
@@ -1815,6 +2044,8 @@ while running:
 
             elif (event.pos[0] - options_pos[0]) ** 2 + (event.pos[1] - options_pos[1]) ** 2 <= options_radius ** 2:
                 menu_state = "closed" if menu_state != "closed" else "options_list"
+                if menu_state == "options_list":
+                    options_scroll = 0
 
             elif menu_state != "closed":
                 close_rect = draw_close_button(screen, w)
@@ -1842,24 +2073,27 @@ while running:
                         code_message_until = time.time() + 4.0
 
                 elif menu_state == "options_list":
-                    if 60 < event.pos[0] < w - 60 and 180 < event.pos[1] < 235:
-                        menu_state = "history"
-                        progress_quest("history_opened")
-                        unlock_achievement("hidden_cameras")
-                    elif 60 < event.pos[0] < w - 60 and 250 < event.pos[1] < 305:
-                        free_day_request_pending = True
-                        free_day_popup_until = time.time() + 2.0
-                        pending_request = "free_day"
-                        print("[FREE DAY] Запрос отправлен родителю.")
-                    elif 60 < event.pos[0] < w - 60 and 320 < event.pos[1] < 375:
-                        menu_state = "quests"
-                    elif 60 < event.pos[0] < w - 60 and 390 < event.pos[1] < 445:
-                        menu_state = "codes"
-                    elif 60 < event.pos[0] < w - 60 and 460 < event.pos[1] < 515:
-                        menu_state = "achievements"
-                        ach_scroll = 0
-                    elif 60 < event.pos[0] < w - 60 and 530 < event.pos[1] < 585:
-                        menu_state = "gifts"
+                    options_viewport = pygame.Rect(48, 155, w - 96, h - 255)
+                    if options_viewport.collidepoint(event.pos) and 60 < event.pos[0] < w - 60:
+                        content_y = event.pos[1] + options_scroll
+                        if 170 < content_y < 225:
+                            menu_state = "history"
+                            progress_quest("history_opened")
+                            unlock_achievement("hidden_cameras")
+                        elif 240 < content_y < 295:
+                            free_day_request_pending = True
+                            free_day_popup_until = time.time() + 2.0
+                            pending_request = "free_day"
+                            print("[FREE DAY] Запрос отправлен родителю.")
+                        elif 310 < content_y < 365:
+                            menu_state = "quests"
+                        elif 380 < content_y < 435:
+                            menu_state = "codes"
+                        elif 450 < content_y < 505:
+                            menu_state = "achievements"
+                            ach_scroll = 0
+                        elif 520 < content_y < 575:
+                            menu_state = "gifts"
 
                 elif menu_state == "gifts":
                     create_rect = pygame.Rect(60, 300, (w - 130) // 2, 55)
@@ -2027,6 +2261,10 @@ while running:
                                     save_history(timer_history)
                                     progress_quest("timers_count")
                                     unlock_achievement("first_timer")
+                                    if is_christmas_gift_day() and not christmas_gift_triggered:
+                                        christmas_gift_triggered = True
+                                        christmas_gift_animation_start = time.time()
+                                        save_christmas_event_state()
                                     if secs == 1:
                                         unlock_achievement("buzzkill")
                                     if len(timer_history) >= 100:
@@ -2036,6 +2274,19 @@ while running:
 
         if event.type == pygame.MOUSEBUTTONUP:
             slider_drag = False
+            if event.button == 1:
+                options_scroll_drag = False
+
+        if event.type == pygame.MOUSEMOTION and options_scroll_drag and menu_state == "options_list":
+            viewport = pygame.Rect(48, 155, w - 96, h - 255)
+            track = pygame.Rect(w - 43, viewport.y, 9, viewport.height)
+            max_scroll = max(0, 900 - viewport.height)
+            thumb_h = max(38, int(track.height * viewport.height / 900))
+            thumb_h = min(track.height, thumb_h)
+            travel = track.height - thumb_h
+            if travel > 0 and max_scroll > 0:
+                thumb_y = max(track.y, min(event.pos[1] - options_scroll_drag_offset, track.bottom - thumb_h))
+                options_scroll = int((thumb_y - track.y) / travel * max_scroll)
 
         if event.type == pygame.MOUSEMOTION and slider_drag and menu_state == "sound":
             sx, sw = 100, 300
@@ -2085,7 +2336,10 @@ while running:
                 cross_shake = 0
 
     if state == "timer":
-        elapsed = (time.time() - timer_start) * timer_speed_mult
+        timer_now = (christmas_gift_animation_start
+                     if christmas_gift_animation_start is not None and not christmas_gift_animation_done
+                     else time.time())
+        elapsed = (timer_now - timer_start) * timer_speed_mult
         remaining = max(0, int(timer_seconds - elapsed))
         if remaining <= 0 and cross_phase == "idle":
             base_cooldown = int(timer_seconds * 1.25)
@@ -2188,42 +2442,59 @@ while running:
         elif menu_state == "options_list":
             title = font_big.render(t("options"), True, BLACK)
             screen.blit(title, title.get_rect(center=(w // 2, 120)))
-            pygame.draw.rect(screen, WHITE_DARK, (60, 180, w - 120, 55), border_radius=8)
-            pygame.draw.rect(screen, ACCENT, (60, 180, w - 120, 55), 2, border_radius=8)
-            text = font_mid.render(t("history"), True, BLACK)
-            screen.blit(text, text.get_rect(center=(w // 2, 208)))
-            pygame.draw.rect(screen, WHITE_DARK, (60, 250, w - 120, 55), border_radius=8)
-            if free_day_request_pending:
-                fd_color = YELLOW
-            elif free_day_active:
-                fd_color = GREEN
-            else:
-                fd_color = ACCENT
-            pygame.draw.rect(screen, fd_color, (60, 250, w - 120, 55), 2, border_radius=8)
-            if free_day_active:
-                fd_label = "Free Day: ACTIVE"
-            elif free_day_request_pending:
-                fd_label = "Free Day: PENDING"
-            else:
-                fd_label = "Request Free Day"
-            fd_text = font_mid.render(fd_label, True, BLACK)
-            screen.blit(fd_text, fd_text.get_rect(center=(w // 2, 278)))
-            pygame.draw.rect(screen, WHITE_DARK, (60, 320, w - 120, 55), border_radius=8)
-            pygame.draw.rect(screen, ACCENT, (60, 320, w - 120, 55), 2, border_radius=8)
-            q_text = font_mid.render(t("quests"), True, BLACK)
-            screen.blit(q_text, q_text.get_rect(center=(w // 2, 348)))
-            pygame.draw.rect(screen, WHITE_DARK, (60, 390, w - 120, 55), border_radius=8)
-            pygame.draw.rect(screen, ACCENT, (60, 390, w - 120, 55), 2, border_radius=8)
-            c_text = font_mid.render(t("codes"), True, BLACK)
-            screen.blit(c_text, c_text.get_rect(center=(w // 2, 418)))
-            pygame.draw.rect(screen, WHITE_DARK, (60, 460, w - 120, 55), border_radius=8)
-            pygame.draw.rect(screen, ACCENT, (60, 460, w - 120, 55), 2, border_radius=8)
-            a_text = font_mid.render("Achievements", True, BLACK)
-            screen.blit(a_text, a_text.get_rect(center=(w // 2, 488)))
-            pygame.draw.rect(screen, WHITE_DARK, (60, 530, w - 120, 55), border_radius=8)
-            pygame.draw.rect(screen, ACCENT, (60, 530, w - 120, 55), 2, border_radius=8)
-            gifts_text = font_mid.render("Gifts", True, BLACK)
-            screen.blit(gifts_text, gifts_text.get_rect(center=(w // 2, 558)))
+
+            # Scrollable content viewport. The tree and all six existing options
+            # move together, while the title and close button remain fixed.
+            options_viewport = pygame.Rect(48, 155, w - 96, h - 255)
+            options_content_height = 900
+            options_max_scroll = max(0, options_content_height - options_viewport.height)
+            options_scroll = max(0, min(options_scroll, options_max_scroll))
+            clip_before = screen.get_clip()
+            screen.set_clip(options_viewport)
+
+            option_rows = [
+                ("history", 170),
+                ("free_day", 240),
+                ("quests", 310),
+                ("codes", 380),
+                ("achievements", 450),
+                ("gifts", 520),
+            ]
+            for key, base_y in option_rows:
+                y_pos = base_y - options_scroll
+                rect = pygame.Rect(60, y_pos, w - 120, 55)
+                pygame.draw.rect(screen, WHITE_DARK, rect, border_radius=8)
+                if key == "free_day":
+                    if free_day_request_pending:
+                        row_color = YELLOW
+                    elif free_day_active:
+                        row_color = GREEN
+                    else:
+                        row_color = ACCENT
+                    pygame.draw.rect(screen, row_color, rect, 2, border_radius=8)
+                    if free_day_active:
+                        label = "Free Day: ACTIVE"
+                    elif free_day_request_pending:
+                        label = "Free Day: PENDING"
+                    else:
+                        label = "Request Free Day"
+                else:
+                    pygame.draw.rect(screen, ACCENT, rect, 2, border_radius=8)
+                    label = "Achievements" if key == "achievements" else t(key)
+                row_text = font_mid.render(label, True, BLACK)
+                screen.blit(row_text, row_text.get_rect(center=rect.center))
+
+            tree_top = 610 - options_scroll
+            present_count = get_christmas_present_count()
+            draw_christmas_tree(screen, w // 2, tree_top, present_count)
+            christmas_label = font_tiny.render("Merry Christmas!!!", True, GRAY_TEXT)
+            label_offset = 255 if present_count == 3 else 310 if present_count == 6 else 365
+            screen.blit(christmas_label, christmas_label.get_rect(center=(w // 2, tree_top + label_offset)))
+
+            screen.set_clip(clip_before)
+            scrollbar_track = pygame.Rect(w - 43, options_viewport.y, 9, options_viewport.height)
+            draw_scrollbar(screen, scrollbar_track, options_content_height,
+                           options_viewport.height, options_scroll, options_max_scroll)
 
         elif menu_state == "gifts":
             title = font_big.render("Gifts", True, BLACK)
@@ -2559,7 +2830,10 @@ while running:
                 pygame.draw.polygon(screen, BLACK, arrow_pts, 2)
 
         elif state == "timer":
-            elapsed = (time.time() - timer_start) * timer_speed_mult
+            timer_now = (christmas_gift_animation_start
+                         if christmas_gift_animation_start is not None and not christmas_gift_animation_done
+                         else time.time())
+            elapsed = (timer_now - timer_start) * timer_speed_mult
             remaining = max(0, int(timer_seconds - elapsed))
             hh = remaining // 3600
             mm = (remaining % 3600) // 60
@@ -2691,6 +2965,17 @@ while running:
             pygame.draw.circle(screen, inner_color, button_center, current_radius - 5)
             btn_text = font_big.render(t("start"), True, TEXT_COLOR)
             screen.blit(btn_text, btn_text.get_rect(center=button_center))
+
+    if christmas_gift_animation_start is not None and not christmas_gift_animation_done:
+        gift_elapsed = time.time() - christmas_gift_animation_start
+        draw_christmas_gift_reveal(screen, gift_elapsed)
+        if gift_elapsed >= CHRISTMAS_GIFT_ANIMATION_DURATION:
+            # Keep the timer paused for the entire gift reveal, including on very short timers.
+            if state == "timer":
+                timer_start += gift_elapsed / max(timer_speed_mult, 0.001)
+            unlock_achievement("weather_fright", force=True)
+            christmas_gift_animation_done = True
+            save_christmas_event_state()
 
     pygame.display.flip()
 
