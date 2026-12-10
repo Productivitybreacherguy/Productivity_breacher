@@ -1,6 +1,44 @@
 # Patch notes
 
-Update v2.2 the WINDOWED update. (LATEST)
+Update v2.25 🎄 the CHRISTMAS update! (LATEST)
+"MERRY F***ING CHRISTMAS LOL"
+- drunk on hot cocoa, me.
+*General
+    + Added Christmas event!
+    + Added Online supabase connections:
+        now if we need something to be stored somewhere online we have our own little server
+    + Added a lil christmas tree in options!
+        December 20: 3 more presents appear!
+        December 30: 3 MORE presents appear!
+        December 31: the big reveal.
+    + Added Christmas gift animation!
+         Set your first timer on December 31!
+         Watch the present shake...
+         Shake again...
+         AND AGAIN.
+         BOOM!!!
+         Merry Christmas!!!
+    + Added "Weather frightful, fire delightful" achievement!
+    + Timer pauses during the Christmas animation.
+    + Added a full-screen Christmas animation backdrop!
+    + Christmas event progression is date-based.
+    + Added persistent event state.
+*Packaging
+    + Added standalone Windows builds (.exe).
+    + Added macOS app builds (.app).
+    + Added macOS ZIP packaging.
+*(NEW) Supabase
+    + Created "PB guy's database"
+        now store important things on a server!
+
+!!! VERY IMPORTANT!!!
+
+the discord server NEEDS people. how do i make posts? polls? talk to anyone? please join.
+https://discord.gg/kUAxjUBEEs
+
+------------------------------------------------------------------------
+
+Update v2.2 the WINDOWED update.
 "god this was pure pain to make."
 - exhausted me.
 * General
@@ -11,6 +49,8 @@ Update v2.2 the WINDOWED update. (LATEST)
     - R.I.P. Filler variable. It was true. It was never checked. It was enough.
 * Socket
     + Files are now created in APPDATA/ProductivityBreacher if you're on windows.
+
+------------------------------------------------------------------------------------------------------------
 
 Update v2.15 🎃the HALLOWEEN update!🎃
 "Heha spooky scary pumpkins hehehehe"
@@ -142,5 +182,5 @@ update 1.0 Release
   + Added app killing
 
 !!!
-Uuhhhh... V2.2 is out I guess. It was bs hard to make even though it just deleted Halloween and added windows support.
-Enjoy I guess
+HELL YEAH NEW YEAR HERE WE COME! 
+to be honest with you all, I seriously put my soul into new year's. It's my favourite holiday. Hope you all enjoy, don't get coal under your christmas tree!
